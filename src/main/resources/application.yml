@@ -52,6 +52,12 @@ spring:
             enable: true
             required: true
 
+  # RabbitMQ: one amqp(s):// URI, e.g. amqps://user:password@host/vhost
+  # (CloudAMQP gives you exactly this; amqps:// switches TLS on). Only used to
+  # declare the events exchange - Debezium publishes the outbox events.
+  rabbitmq:
+    addresses: ${RABBITMQ_ADDRESSES:amqp://guest:guest@localhost:5672}
+
 aws:
   ssm:
     region: ap-south-1
@@ -89,6 +95,12 @@ jwt:
   refresh-cookie-same-site: ${JWT_REFRESH_COOKIE_SAME_SITE:Lax}
 
 app:
+  # Domain events: Debezium publishes outbox rows to this topic exchange with
+  # routing key = outbox.type (contact.created, interaction.logged, ...).
+  # Consumers declare and bind their own queues.
+  messaging:
+    exchange: contactnexus.events
+    declare-on-startup: ${MESSAGING_DECLARE_ON_STARTUP:true}
   # Daily jobs. Render's free instance sleeps, so besides the in-app cron a
   # GitHub Actions workflow POSTs /api/v1/internal/jobs/birthday-reminders with
   # this token (header X-Jobs-Token). Unset = the HTTP trigger is disabled (404).
@@ -138,4 +150,8 @@ management:
     # path goes through the Brevo HTTPS API anyway, so the SMTP probe tells
     # us nothing.
     mail:
+      enabled: false
+    # The API serves requests without RabbitMQ (it only declares the exchange),
+    # so a broker outage must not mark the service DOWN and get it restarted.
+    rabbit:
       enabled: false

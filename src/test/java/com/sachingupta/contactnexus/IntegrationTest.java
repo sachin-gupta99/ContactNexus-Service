@@ -62,6 +62,8 @@ public abstract class IntegrationTest {
         registry.add("jwt.secret", () -> "integration-test-secret-that-is-at-least-32-bytes-long");
         registry.add("app.email.mode", () -> "console");
         registry.add("app.client-ip.proxy-secret", () -> "integration-test-proxy-secret");
+        // No broker in tests; the outbox table itself is created by Flyway (V11).
+        registry.add("app.messaging.declare-on-startup", () -> "false");
     }
 
     @Autowired
