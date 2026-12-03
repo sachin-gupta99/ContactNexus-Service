@@ -1,0 +1,56 @@
+# Local outbox pipeline: Postgres (logical WAL) -> Debezium Server -> RabbitMQ.
+#
+#   docker compose -f debezium/docker-compose.yml up -d
+#
+# Then run ContactNexus-Service against this Postgres (Flyway creates the outbox
+# table and publication) and ContactNexus-AI against this RabbitMQ (it declares
+# the exchange, queue and bindings). See debezium/README.md.
+name: contactnexus-cdc
+
+services:
+  postgres:
+    image: postgres:16
+    command: ["postgres", "-c", "wal_level=logical"]
+    environment:
+      POSTGRES_DB: contactnexus
+      POSTGRES_USER: contactnexus
+      POSTGRES_PASSWORD: contactnexus
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U contactnexus -d contactnexus"]
+      interval: 2s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    ports: ["5672:5672", "15672:15672"]   # UI: http://localhost:15672 (guest/guest)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      retries: 30
+
+  debezium:
+    image: quay.io/debezium/server:3.7.1.Final
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    # Debezium fails fast while the publication or exchange is missing (before
+    # the services have run once); restart until they exist.
+    restart: unless-stopped
+    environment:
+      DB_HOST: postgres
+      DB_NAME: contactnexus
+      DB_USER: contactnexus
+      DB_PASSWORD: contactnexus
+      DB_SSLMODE: disable
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USERNAME: guest
+      RABBITMQ_PASSWORD: guest
+      RABBITMQ_SSL: "false"
+    volumes:
+      - ./application.properties:/debezium/config/application.properties:ro
+      - debezium-data:/debezium/data
+
+volumes:
+  debezium-data:
