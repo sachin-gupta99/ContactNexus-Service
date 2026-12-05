@@ -153,6 +153,7 @@ Flyway owns the schema (`ddl-auto: validate`). Migrations in `src/main/resources
 | `V8__notes_timeline_birthdays.sql` | `contacts.notes`, `last_contacted_at`, birthday month/day/year (+ check, partial index); `interactions` (cascading); `users.birthday_reminders`; `reminder_log` |
 | `V9__card_shares.sql` | `card_shares` (token, chosen fields; cascades with the user) |
 | `V10__trigram_search.sql` | `CREATE EXTENSION pg_trgm` (Neon supports it; the DB owner can create it) |
+| `V11__outbox.sql` | `outbox` (transactional outbox for domain events; Debezium publishes each insert to RabbitMQ, see [Events](#events)) |
 
 `baseline-on-migrate: true` + `baseline-version: 1` means an existing database (e.g. prod Neon populated from the old `ddl-auto: update` era) is stamped at V1 without re-running `V1__init.sql`. Fresh databases execute every migration in full.
 
@@ -179,6 +180,8 @@ Values with a leading `/` are read from AWS SSM Parameter Store; anything else i
 | `CLIENT_IP_EDGE_HEADER` | `CF-Connecting-IP` | Header the edge in front of the app sets itself; used for requests that bypass Vercel. Empty locally. |
 | `JOBS_TOKEN` | `openssl rand -base64 32` | Enables `POST /internal/jobs/birthday-reminders`; same value as the `JOBS_TOKEN` GitHub secret used by `.github/workflows/daily-jobs.yml`. |
 | `REMINDERS_ZONE` | `Asia/Kolkata` (default) | Birthdays are matched by calendar date in this zone; reminders go out at 08:00. |
+| `RABBITMQ_ADDRESSES` | `amqps://user:pass@host/vhost` | Broker for the events exchange (default `amqp://guest:guest@localhost:5672`). |
+| `MESSAGING_DECLARE_ON_STARTUP` | `true` (default) | Declare `contactnexus.events` at startup. A broker that is down only logs a warning. |
 
 ### SSM mode (optional)
 
@@ -191,6 +194,23 @@ If `db.url` is `/ContactNexus/database/directUrl` and the app has AWS credential
 | `/ContactNexus/database/password` | SecureString |
 
 Needs `ssm:GetParameter` on `/ContactNexus/database/*` + `kms:Decrypt` on the key.
+
+### Events
+
+Domain events use a **transactional outbox**: a service method that changes contacts or interactions also inserts a row into `outbox` in the same transaction. Debezium reads those inserts from the WAL and publishes them to RabbitMQ, so an event is never lost or sent for a rolled-back change.
+
+```
+outbox --WAL--> Debezium --routing key = outbox.type--> contactnexus.events (topic) --> consumer queues
+```
+
+| Column | Example | Meaning |
+| --- | --- | --- |
+| `id` | UUID | Event id; consumers deduplicate on it (delivery is at-least-once) |
+| `aggregate_type` / `aggregate_id` | `contact` / `42` | What the event is about |
+| `type` | `contact.updated` | Dotted event type (checked), used as the routing key |
+| `payload` | `{"contactId":42,...}` | Event body: a stable contract, not a row dump |
+
+This service owns the `contactnexus.events` exchange (topic, durable) and declares it at startup, since it never publishes and Spring AMQP would otherwise only declare on the first publish. Consumers own their queues and bindings (ContactNexus-AI binds `contact.#` and `interaction.#`). The RabbitMQ health check is off: the API doesn't need the broker to serve requests.
 
 ### Birthday reminders
 
