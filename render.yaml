@@ -101,3 +101,47 @@ services:
         sync: false
       - key: MAIL_PASSWORD
         sync: false
+
+  # Debezium Server: streams outbox inserts from Neon's WAL to RabbitMQ
+  # (see debezium/README.md). A Free web service, because Render has no free
+  # background workers. It sleeps after 15 min without inbound traffic, so
+  # .github/workflows/debezium-wake.yml wakes it on a schedule; on wake it
+  # resumes from the replication slot and offsets (kept in Neon), publishes
+  # whatever was written meanwhile, and sleeps again. Not always-on on purpose:
+  # that would use ~744 of the workspace's 750 free hours a month.
+  - type: web
+    name: contactnexus-debezium
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./debezium/Dockerfile
+    dockerContext: ./debezium
+    # Quarkus health (Debezium engine included). Also the URL the wake job hits.
+    healthCheckPath: /q/health
+    # Only redeploy when the Debezium config changes.
+    buildFilter:
+      paths:
+        - debezium/**
+    envVars:
+      # Free instances have 512 MB; let the JVM use most of it.
+      - key: JAVA_OPTS
+        value: "-XX:MaxRAMPercentage=75"
+      # Neon DIRECT host (no -pooler) and the replication role.
+      - key: DB_HOST
+        sync: false
+      - key: DB_NAME
+        value: neondb
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      # From the CloudAMQP amqps://user:password@host/vhost URI (TLS on 5671).
+      - key: RABBITMQ_HOST
+        sync: false
+      - key: RABBITMQ_USERNAME
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false
+      - key: RABBITMQ_VHOST
+        sync: false

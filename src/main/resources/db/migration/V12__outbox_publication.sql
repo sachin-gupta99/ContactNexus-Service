@@ -1,0 +1,11 @@
+-- V12: logical replication publication for the outbox (read by Debezium).
+--
+-- Only `outbox` is published: Debezium never sees contacts, users or tokens,
+-- just the events this service chose to write. Inserts only - updates and
+-- deletes of outbox rows are not events (deleting a row right after inserting
+-- it keeps the table empty).
+--
+-- Works whether or not logical replication is enabled yet: with
+-- wal_level=replica Postgres only warns. Debezium needs wal_level=logical
+-- (Neon: Settings -> Logical replication), see debezium/README.md.
+CREATE PUBLICATION contactnexus_outbox FOR TABLE outbox WITH (publish = 'insert');

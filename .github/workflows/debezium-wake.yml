@@ -1,0 +1,38 @@
+name: Wake Debezium
+
+# Debezium Server runs on a Render free web service, which sleeps after 15
+# minutes without inbound traffic. Each run of this job wakes it; it then
+# resumes from its replication slot and offsets (both in Neon), publishes the
+# outbox rows written while it slept, and goes back to sleep ~15 min later.
+#
+# Every 6 hours keeps event latency bounded and stays far inside Neon's
+# ~40-hour limit for a replication slot that makes no progress. It costs
+# roughly 1-2 free instance hours a day instead of running 24/7.
+#
+# Setup: repository variable DEBEZIUM_URL, e.g. https://contactnexus-debezium.onrender.com
+
+on:
+  schedule:
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Wake Debezium Server
+        env:
+          DEBEZIUM_URL: ${{ vars.DEBEZIUM_URL }}
+        run: |
+          if [ -z "$DEBEZIUM_URL" ]; then
+            echo "DEBEZIUM_URL variable is not set; skipping."
+            exit 0
+          fi
+          # Cold start (Render wake + JVM + connector) can take a few minutes.
+          curl --fail-with-body --silent --show-error \
+            --retry 6 --retry-delay 30 --retry-all-errors --max-time 120 \
+            "$DEBEZIUM_URL/q/health"
