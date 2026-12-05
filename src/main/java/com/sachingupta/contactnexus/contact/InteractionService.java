@@ -2,6 +2,7 @@ package com.sachingupta.contactnexus.contact;
 
 import com.sachingupta.contactnexus.common.NotFoundException;
 import com.sachingupta.contactnexus.contact.dto.InteractionRequest;
+import com.sachingupta.contactnexus.messaging.Outbox;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
@@ -28,6 +29,7 @@ public class InteractionService {
 
     private final ContactService contacts;
     private final InteractionRepository interactions;
+    private final Outbox outbox;
 
     @Transactional(readOnly = true)
     public List<Interaction> list(Long ownerId, Long contactId) {
@@ -52,6 +54,7 @@ public class InteractionService {
         if (contact.getLastContactedAt() == null || when.isAfter(contact.getLastContactedAt())) {
             contact.setLastContactedAt(when);
         }
+        outbox.interactionLogged(saved);
         return saved;
     }
 
@@ -60,6 +63,7 @@ public class InteractionService {
         Interaction i = interactions.findByIdAndContactIdAndOwnerId(interactionId, contactId, ownerId)
                 .orElseThrow(() -> new NotFoundException("Interaction %d not found".formatted(interactionId)));
         interactions.delete(i);
+        outbox.interactionDeleted(i);
         interactions.flush();
         contact.setLastContactedAt(interactions.latestFor(contactId).orElse(null));
     }

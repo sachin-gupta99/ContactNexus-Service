@@ -99,8 +99,8 @@ Free web services sleep after 15 minutes without inbound traffic, so Debezium **
 3. While it sleeps, Neon keeps the WAL for the slot, so nothing is lost. Neon can also scale its compute to zero.
 
 Trade-offs:
-- **Latency.** Events reach RabbitMQ up to about 6 hours late. To shorten that, wake it more often, or have the contact service call `/q/health` after it writes outbox rows.
-- **Free hours.** Each wake costs about 15 minutes of the workspace's 750 free hours a month, roughly 1 to 2 hours a day. Running it always on would take about 744 hours, and the other free services would get suspended.
+- **Latency.** Set `DEBEZIUM_WAKE_URL` on the contact service and it calls `/q/health` after any commit that wrote events, at most every 5 minutes. Events then arrive within about a minute (the cold start). Without it, events wait up to 6 hours for the scheduled wake.
+- **Free hours.** Each wake costs about 15 minutes of the workspace's 750 free hours a month. Scheduled wakes alone come to roughly 1 to 2 hours a day; wakes from edits add about 15 minutes per editing session. Running it always on would take about 744 hours, and the other free services would get suspended.
 - **Paid alternative.** To run it always on, use a paid instance: a `worker` service, or this web service on the `starter` plan. Drop the wake job.
 
 Set the `sync: false` variables (Neon direct host and replication role, CloudAMQP host and credentials) in the dashboard once.

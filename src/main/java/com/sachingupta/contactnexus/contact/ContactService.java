@@ -6,6 +6,7 @@ import com.sachingupta.contactnexus.contact.dto.ContactImportResult;
 import com.sachingupta.contactnexus.contact.dto.ContactRequest;
 import com.sachingupta.contactnexus.contact.dto.ContactStats;
 import com.sachingupta.contactnexus.contact.dto.TagCount;
+import com.sachingupta.contactnexus.messaging.Outbox;
 import com.sachingupta.contactnexus.user.AvatarStorage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -35,6 +36,7 @@ public class ContactService {
     private final TagService tagService;
     private final TagRepository tagRepository;
     private final AvatarStorage storage;
+    private final Outbox outbox;
 
     @Transactional(readOnly = true)
     public Page<Contact> list(Long ownerId, String query, boolean favoritesOnly, String tag, Pageable pageable) {
@@ -45,6 +47,7 @@ public class ContactService {
     public Contact setFavorite(Long ownerId, Long id, boolean favorite) {
         Contact contact = get(ownerId, id);
         contact.setFavorite(favorite);
+        outbox.contactUpdated(contact);
         return contact;
     }
 
@@ -66,8 +69,16 @@ public class ContactService {
 
     /** Removes the tag from every contact. */
     public void deleteTag(Long ownerId, String name) {
-        if (tagRepository.deleteByOwnerAndLowerName(ownerId, name.trim().toLowerCase(Locale.ROOT)) == 0) {
+        String lower = name.trim().toLowerCase(Locale.ROOT);
+        // The contacts lose the tag, so they change: drop it from the loaded
+        // entities too, so their events (and this session) don't still show it.
+        List<Contact> tagged = repository.findByOwnerIdAndTag(ownerId, lower);
+        if (tagRepository.deleteByOwnerAndLowerName(ownerId, lower) == 0) {
             throw new NotFoundException("Tag %s not found".formatted(name));
+        }
+        for (Contact c : tagged) {
+            c.getTags().removeIf(t -> t.getName().toLowerCase(Locale.ROOT).equals(lower));
+            outbox.contactUpdated(c);
         }
     }
 
@@ -112,7 +123,9 @@ public class ContactService {
         Contact contact = toEntity(ownerId, req);
         List<String> names = TagService.normalize(req.tags());
         contact.setTags(tagsFor(names, tagService.resolve(ownerId, names)));
-        return repository.save(contact);
+        Contact saved = repository.save(contact);
+        outbox.contactCreated(saved);
+        return saved;
     }
 
     /**
@@ -140,6 +153,7 @@ public class ContactService {
             toSave.add(c);
         }
         repository.saveAll(toSave);
+        toSave.forEach(outbox::contactCreated);
         return new ContactImportResult(toSave.size(), requests.size() - toSave.size());
     }
 
@@ -227,6 +241,7 @@ public class ContactService {
             repository.flush();
             tagService.deleteUnused(ownerId);
         }
+        outbox.contactUpdated(contact);
         return contact;
     }
 
@@ -234,6 +249,7 @@ public class ContactService {
         Contact contact = get(ownerId, id);
         String photoKey = contact.getImageKey();
         repository.delete(contact);
+        outbox.contactDeleted(ownerId, id);
         repository.flush();
         tagService.deleteUnused(ownerId);
         if (photoKey != null) {

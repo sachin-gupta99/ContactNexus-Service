@@ -183,6 +183,7 @@ Values with a leading `/` are read from AWS SSM Parameter Store; anything else i
 | `JOBS_TOKEN` | `openssl rand -base64 32` | Enables `POST /internal/jobs/birthday-reminders`; same value as the `JOBS_TOKEN` GitHub secret used by `.github/workflows/daily-jobs.yml`. |
 | `REMINDERS_ZONE` | `Asia/Kolkata` (default) | Birthdays are matched by calendar date in this zone; reminders go out at 08:00. |
 | `RABBITMQ_ADDRESSES` | `amqps://user:pass@host/vhost` | Broker for the events exchange (default `amqp://guest:guest@localhost:5672`). |
+| `DEBEZIUM_WAKE_URL` | `https://contactnexus-debezium.onrender.com/q/health` | Called (at most every 5 min) after a commit that wrote outbox events, so the sleeping Debezium instance publishes them within about a minute. Empty = wait for the scheduled wake. |
 | `MESSAGING_DECLARE_ON_STARTUP` | `true` (default) | Declare `contactnexus.events` at startup. A broker that is down only logs a warning. |
 
 ### SSM mode (optional)
@@ -211,6 +212,19 @@ outbox --WAL--> Debezium --routing key = outbox.type--> contactnexus.events (top
 | `aggregate_type` / `aggregate_id` | `contact` / `42` | What the event is about |
 | `type` | `contact.updated` | Dotted event type (checked), used as the routing key |
 | `payload` | `{"contactId":42,...}` | Event body: a stable contract, not a row dump |
+
+Every change a consumer cares about records an event ([`Outbox`](src/main/java/com/sachingupta/contactnexus/messaging/Outbox.java)). Events are collected per transaction and written just before it commits, one per entity, so a contact touched several times in one request (a merge) produces one event with its final state. Each row is deleted right after its insert; Debezium already has it from the WAL.
+
+| Event (routing key) | When | Payload |
+| --- | --- | --- |
+| `contact.created` | create, import | The contact's state: names, email, phone, bio, notes, address, links, tags, favourite, birthday, `lastContactedAt`. The photo is not included. |
+| `contact.updated` | edit, favourite, bulk favourite/tags, tag deleted, merge (kept contact) | Same as `contact.created` |
+| `contact.deleted` | delete, bulk delete, merge (merged-away contacts) | `contactId`, `ownerId`, and `mergedInto` when it was merged (its timeline moved there) |
+| `contact.owner_deleted` | account deleted | `ownerId`: every contact and interaction of that owner is gone |
+| `interaction.logged` | timeline entry added | `interactionId`, `contactId`, `ownerId`, `type`, `note`, `occurredAt` |
+| `interaction.deleted` | timeline entry removed | `interactionId`, `contactId`, `ownerId` |
+
+Photo changes send nothing. Deleting a contact also deletes its interactions, without separate events.
 
 This service owns the `contactnexus.events` exchange (topic, durable) and declares it at startup, since it never publishes and Spring AMQP would otherwise only declare on the first publish. Consumers own their queues and bindings (ContactNexus-AI binds `contact.#` and `interaction.#`). Debezium Server config, Neon setup, the Render deploy (free web service woken on a schedule) and a local Docker Compose stack are in [`debezium/`](debezium/README.md). The RabbitMQ health check is off: the API doesn't need the broker to serve requests.
 

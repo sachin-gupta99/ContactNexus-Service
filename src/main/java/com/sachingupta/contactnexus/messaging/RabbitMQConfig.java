@@ -25,7 +25,7 @@ import org.springframework.context.annotation.Configuration;
  */
 @Slf4j
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(MessagingProperties.class)
+@EnableConfigurationProperties({MessagingProperties.class, OutboxProperties.class})
 public class RabbitMQConfig {
 
     /** Must match the consumers' declaration exactly (topic, durable, not auto-delete). */

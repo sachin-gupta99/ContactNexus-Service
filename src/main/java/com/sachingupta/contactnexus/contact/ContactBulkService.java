@@ -3,6 +3,7 @@ package com.sachingupta.contactnexus.contact;
 import com.sachingupta.contactnexus.common.AfterCommit;
 import com.sachingupta.contactnexus.contact.dto.BulkRequest;
 import com.sachingupta.contactnexus.contact.dto.MergeRequest;
+import com.sachingupta.contactnexus.messaging.Outbox;
 import com.sachingupta.contactnexus.user.AvatarStorage;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -32,6 +33,7 @@ public class ContactBulkService {
     private final TagService tagService;
     private final InteractionRepository interactions;
     private final AvatarStorage storage;
+    private final Outbox outbox;
 
     /** Ids that aren't the caller's are ignored; {@code affected} counts the rest. */
     public int apply(Long ownerId, BulkRequest req) {
@@ -67,8 +69,11 @@ public class ContactBulkService {
                 contacts.deleteByOwnerIdAndIdIn(ownerId, mine.stream().map(Contact::getId).toList());
                 tagService.deleteUnused(ownerId);
                 if (!keys.isEmpty()) AfterCommit.run(() -> storage.deleteAll(keys));
+                mine.forEach(c -> outbox.contactDeleted(ownerId, c.getId()));
+                return mine.size();
             }
         }
+        mine.forEach(outbox::contactUpdated);
         return mine.size();
     }
 
@@ -125,6 +130,7 @@ public class ContactBulkService {
 
         interactions.reassign(ownerId, mergeIds, keep.getId());
         contacts.deleteByOwnerIdAndIdIn(ownerId, mergeIds);
+        mergeIds.forEach(id -> outbox.contactDeleted(ownerId, id, keep.getId()));
         contacts.flush();
 
         // update() applies every field (including tags) and cleans up unused tags.
@@ -135,6 +141,9 @@ public class ContactBulkService {
         keep.setImageUrl(keptKey != null ? null : (values.imageUrl() != null && !values.imageUrl().isBlank() ? values.imageUrl() : keptUrl));
 
         if (!orphanKeys.isEmpty()) AfterCommit.run(() -> storage.deleteAll(orphanKeys));
+        // update() above already recorded it; the event is written at commit, so
+        // it carries the favourite/last-contacted/photo changes made after it.
+        outbox.contactUpdated(keep);
         return keep;
     }
 }
