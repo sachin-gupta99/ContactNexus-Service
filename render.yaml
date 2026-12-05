@@ -68,6 +68,11 @@ services:
         sync: false
       - key: DB_URL
         sync: false
+      # Debezium's health URL, e.g. https://contactnexus-debezium.onrender.com/q/health.
+      # Called after a commit that wrote outbox events, so the sleeping free
+      # Debezium instance wakes and publishes them within about a minute.
+      - key: DEBEZIUM_WAKE_URL
+        sync: false
       - key: DB_USERNAME
         sync: false
       - key: DB_PASSWORD

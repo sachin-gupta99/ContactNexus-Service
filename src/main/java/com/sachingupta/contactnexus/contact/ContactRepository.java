@@ -52,6 +52,10 @@ public interface ContactRepository extends JpaRepository<Contact, Long> {
 
     List<Contact> findByOwnerIdAndIdIn(Long ownerId, Collection<Long> ids);
 
+    /** The owner's contacts carrying a tag ({@code lowerName} lower-cased). */
+    @Query("select c from Contact c join c.tags t where c.ownerId = :ownerId and lower(t.name) = :lowerName")
+    List<Contact> findByOwnerIdAndTag(Long ownerId, String lowerName);
+
     @Modifying
     @Query("delete from Contact c where c.ownerId = :ownerId and c.id in :ids")
     int deleteByOwnerIdAndIdIn(Long ownerId, Collection<Long> ids);

@@ -101,6 +101,12 @@ app:
   messaging:
     exchange: contactnexus.events
     declare-on-startup: ${MESSAGING_DECLARE_ON_STARTUP:true}
+  # Transactional outbox (see Outbox). After a commit that wrote events, GET
+  # this URL (Debezium's /q/health) so a sleeping Render free instance wakes up
+  # and publishes them. Empty = rely on the scheduled wake only.
+  outbox:
+    wake-url: ${DEBEZIUM_WAKE_URL:}
+    wake-interval: 5m
   # Daily jobs. Render's free instance sleeps, so besides the in-app cron a
   # GitHub Actions workflow POSTs /api/v1/internal/jobs/birthday-reminders with
   # this token (header X-Jobs-Token). Unset = the HTTP trigger is disabled (404).

@@ -4,6 +4,7 @@ import com.sachingupta.contactnexus.common.ConflictException;
 import com.sachingupta.contactnexus.common.NotFoundException;
 import com.sachingupta.contactnexus.common.AfterCommit;
 import com.sachingupta.contactnexus.contact.ContactRepository;
+import com.sachingupta.contactnexus.messaging.Outbox;
 import com.sachingupta.contactnexus.contact.TagRepository;
 import com.sachingupta.contactnexus.common.AccountLockedException;
 import com.sachingupta.contactnexus.common.EmailNotVerifiedException;
@@ -48,6 +49,7 @@ public class UserService {
     private final ContactRepository contactRepository;
     private final TagRepository tagRepository;
     private final AvatarStorage avatarStorage;
+    private final Outbox outbox;
 
     /**
      * Creates the account unverified and emails a confirmation link. Returns a
@@ -218,6 +220,7 @@ public class UserService {
         }
         // contact_tags rows go with the contacts (ON DELETE CASCADE).
         contactRepository.deleteByOwnerId(userId);
+        outbox.ownerDeleted(userId);
         tagRepository.deleteByOwnerId(userId);
         refreshTokenService.deleteAllForUser(userId);
         passwordResetService.deleteAllForUser(userId);

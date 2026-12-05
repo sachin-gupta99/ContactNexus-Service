@@ -65,6 +65,8 @@ public abstract class IntegrationTest {
         // No broker in tests: the startup declaration runs against a closed port,
         // fails fast and only logs a warning (the real startup path).
         registry.add("spring.rabbitmq.addresses", () -> "amqp://guest:guest@localhost:1");
+        // Keep outbox rows so tests can assert on the events (prod deletes them).
+        registry.add("app.outbox.delete-after-insert", () -> "false");
     }
 
     @Autowired

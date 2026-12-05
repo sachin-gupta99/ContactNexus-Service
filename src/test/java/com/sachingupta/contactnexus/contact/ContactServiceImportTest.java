@@ -31,6 +31,9 @@ class ContactServiceImportTest {
     @Mock
     com.sachingupta.contactnexus.user.AvatarStorage storage;
 
+    @Mock
+    com.sachingupta.contactnexus.messaging.Outbox outbox;
+
     @InjectMocks
     ContactService service;
 
@@ -43,6 +46,8 @@ class ContactServiceImportTest {
     private List<Contact> saved() {
         ArgumentCaptor<List<Contact>> captor = ArgumentCaptor.forClass(List.class);
         verify(repository).saveAll(captor.capture());
+        // Every imported contact gets its contact.created event.
+        captor.getValue().forEach(c -> verify(outbox).contactCreated(c));
         return captor.getValue();
     }
 
