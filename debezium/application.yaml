@@ -1,0 +1,164 @@
+# Debezium Server: ContactNexus outbox (Neon Postgres) -> RabbitMQ.
+#
+# Reads inserts into public.outbox from the WAL and publishes each one to the
+# contactnexus.events topic exchange, routing key = outbox.type
+# (contact.created, interaction.logged, ...). Consumers bind their own queues.
+#
+# Loaded from /debezium/config/application.yaml (Quarkus YAML config).
+# - Every ${VAR} / ${VAR:default} comes from the environment (see README.md).
+# - `~` is the value of a key that also has children, e.g. `transforms: outbox`
+#   next to `transforms.outbox.type`: https://quarkus.io/guides/config-yaml
+# - A literal ${...} that Debezium itself must see is escaped as \${...}.
+# Debezium Server: https://debezium.io/documentation/reference/3.7/operations/debezium-server.html
+
+debezium:
+  # -------------------------------------------------------------------------
+  # Source: Neon Postgres (DIRECT host, never the -pooler one)
+  # https://debezium.io/documentation/reference/3.7/connectors/postgresql.html
+  # -------------------------------------------------------------------------
+  source:
+    connector:
+      class: io.debezium.connector.postgresql.PostgresConnector
+    database:
+      hostname: ${DB_HOST}
+      port: ${DB_PORT:5432}
+      user: ${DB_USER}
+      password: ${DB_PASSWORD}
+      dbname: ${DB_NAME:neondb}
+      sslmode: ${DB_SSLMODE:require}
+
+    # Prefix of internal topic names.
+    topic:
+      prefix: contactnexus
+    plugin:
+      name: pgoutput
+    slot:
+      name: contactnexus_outbox
+    # Created by Flyway (V12__outbox_publication.sql), so Debezium must not.
+    publication:
+      name: contactnexus_outbox
+      autocreate:
+        mode: disabled
+    table:
+      include:
+        list: public.outbox
+
+    # Outbox rows are events, not state: nothing to snapshot on first start.
+    snapshot:
+      mode: no_data
+    # Rows may be deleted right after insert; those deletes are not events.
+    # "on" is quoted: unquoted, YAML 1.1 reads it as the boolean true.
+    tombstones:
+      "on":
+        delete: false
+
+    # Neon drops a slot whose confirmed flush LSN doesn't move for ~40 hours.
+    # Neon's guidance for Debezium: lsn.flush.mode=connector. Heartbeats let
+    # the connector confirm the latest LSN even when the outbox is quiet.
+    # https://neon.com/docs/guides/logical-replication-neon
+    lsn:
+      flush:
+        mode: connector
+    heartbeat:
+      interval:
+        ms: ${HEARTBEAT_INTERVAL_MS:60000}
+
+    # Offsets (the LSN reached) live in Neon, not on local disk: Render's free
+    # instances have no persistent disk and restart at any time. The table is
+    # created by Flyway (V13__debezium_offset_storage.sql).
+    # https://debezium.io/documentation/reference/3.7/configuration/storage.html
+    offset:
+      storage:
+        ~: io.debezium.storage.jdbc.offset.JdbcOffsetBackingStore
+        jdbc:
+          connection:
+            url: jdbc:postgresql://${DB_HOST}:${DB_PORT:5432}/${DB_NAME:neondb}?sslmode=${DB_SSLMODE:require}
+            user: ${DB_USER}
+            password: ${DB_PASSWORD}
+          table:
+            name: debezium_offset_storage
+      flush:
+        interval:
+          ms: 0
+
+  # -------------------------------------------------------------------------
+  # Outbox Event Router: turns an outbox insert into the event body
+  # https://debezium.io/documentation/reference/3.7/transformations/outbox-event-router.html
+  # -------------------------------------------------------------------------
+  transforms:
+    ~: outbox
+    outbox:
+      type: io.debezium.transforms.outbox.EventRouter
+      table:
+        field:
+          event:
+            id: id
+            key: aggregate_id
+            payload: payload
+        # payload is jsonb: emit it as JSON, not as an escaped string.
+        expand:
+          json:
+            payload: true
+        # Message body = ContactEvent in ContactNexus-AI:
+        # {eventId, eventType, aggregateType, aggregateId, occurredAt, payload}
+        fields:
+          additional:
+            placement: id:envelope:eventId,type:envelope:eventType,aggregate_type:envelope:aggregateType,aggregate_id:envelope:aggregateId,created_at:envelope:occurredAt
+        op:
+          invalid:
+            behavior: warn
+      # Destination = outbox.type, which becomes the RabbitMQ routing key below.
+      route:
+        by:
+          field: type
+        topic:
+          replacement: '\${routedByValue}'
+
+  # -------------------------------------------------------------------------
+  # Format: plain JSON, no schema envelope
+  # -------------------------------------------------------------------------
+  format:
+    key:
+      ~: json
+      schemas:
+        enable: false
+    value:
+      ~: json
+      schemas:
+        enable: false
+
+  # -------------------------------------------------------------------------
+  # Sink: RabbitMQ (AMQP 0-9-1) with publisher confirms; offsets are committed
+  # only after the broker confirms, so delivery is at-least-once.
+  # connection.* goes to the RabbitMQ client's ConnectionFactoryConfigurator.
+  # -------------------------------------------------------------------------
+  sink:
+    type: rabbitmq
+    rabbitmq:
+      connection:
+        host: ${RABBITMQ_HOST}
+        port: ${RABBITMQ_PORT:5671}
+        username: ${RABBITMQ_USERNAME}
+        password: ${RABBITMQ_PASSWORD}
+        virtual:
+          host: ${RABBITMQ_VHOST:/}
+        ssl:
+          enabled: ${RABBITMQ_SSL:true}
+      # Owned and declared by ContactNexus-Service; must exist before Debezium publishes.
+      exchange: contactnexus.events
+      routingKey:
+        source: topic
+      autoCreateRoutingKey: false
+      # Persistent messages.
+      deliveryMode: 2
+      ackTimeout: 30000
+
+quarkus:
+  # Render routes traffic (and health checks) to $PORT. GET /q/health is the
+  # health endpoint, and the request that wakes a sleeping free instance.
+  http:
+    port: ${PORT:8080}
+  log:
+    level: INFO
+    console:
+      json: false

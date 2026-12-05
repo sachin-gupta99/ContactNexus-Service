@@ -155,6 +155,7 @@ Flyway owns the schema (`ddl-auto: validate`). Migrations in `src/main/resources
 | `V10__trigram_search.sql` | `CREATE EXTENSION pg_trgm` (Neon supports it; the DB owner can create it) |
 | `V11__outbox.sql` | `outbox` (transactional outbox for domain events; Debezium publishes each insert to RabbitMQ, see [Events](#events)) |
 | `V12__outbox_publication.sql` | Publication `contactnexus_outbox` (outbox inserts only) for Debezium. Postgres only warns while `wal_level` isn't `logical` |
+| `V13__debezium_offset_storage.sql` | `debezium_offset_storage`: Debezium's offsets (JDBC offset store), so a diskless Render instance can restart freely |
 
 `baseline-on-migrate: true` + `baseline-version: 1` means an existing database (e.g. prod Neon populated from the old `ddl-auto: update` era) is stamped at V1 without re-running `V1__init.sql`. Fresh databases execute every migration in full.
 
@@ -211,7 +212,7 @@ outbox --WAL--> Debezium --routing key = outbox.type--> contactnexus.events (top
 | `type` | `contact.updated` | Dotted event type (checked), used as the routing key |
 | `payload` | `{"contactId":42,...}` | Event body: a stable contract, not a row dump |
 
-This service owns the `contactnexus.events` exchange (topic, durable) and declares it at startup, since it never publishes and Spring AMQP would otherwise only declare on the first publish. Consumers own their queues and bindings (ContactNexus-AI binds `contact.#` and `interaction.#`). Debezium Server config, Neon setup and a local Docker Compose stack are in [`debezium/`](debezium/README.md). The RabbitMQ health check is off: the API doesn't need the broker to serve requests.
+This service owns the `contactnexus.events` exchange (topic, durable) and declares it at startup, since it never publishes and Spring AMQP would otherwise only declare on the first publish. Consumers own their queues and bindings (ContactNexus-AI binds `contact.#` and `interaction.#`). Debezium Server config, Neon setup, the Render deploy (free web service woken on a schedule) and a local Docker Compose stack are in [`debezium/`](debezium/README.md). The RabbitMQ health check is off: the API doesn't need the broker to serve requests.
 
 ### Birthday reminders
 

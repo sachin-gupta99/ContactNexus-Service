@@ -3,7 +3,7 @@
 #   docker compose -f debezium/docker-compose.yml up -d
 #
 # Then run ContactNexus-Service against this Postgres (Flyway creates the outbox
-# table and publication) and ContactNexus-AI against this RabbitMQ (it declares
+# table, publication and Debezium's offset table) and ContactNexus-AI against this RabbitMQ (it declares
 # the exchange, queue and bindings). See debezium/README.md.
 name: contactnexus-cdc
 
@@ -30,13 +30,15 @@ services:
       retries: 30
 
   debezium:
-    image: quay.io/debezium/server:3.7.1.Final
+    # Same image Render builds: debezium/Dockerfile (config/application.yaml baked in).
+    build: .
     depends_on:
       postgres: {condition: service_healthy}
       rabbitmq: {condition: service_healthy}
-    # Debezium fails fast while the publication or exchange is missing (before
-    # the services have run once); restart until they exist.
+    # Debezium fails fast while the publication, offset table or exchange is
+    # missing (before the services have run once); restart until they exist.
     restart: unless-stopped
+    ports: ["8083:8080"]   # health: http://localhost:8083/q/health
     environment:
       DB_HOST: postgres
       DB_NAME: contactnexus
@@ -48,9 +50,3 @@ services:
       RABBITMQ_USERNAME: guest
       RABBITMQ_PASSWORD: guest
       RABBITMQ_SSL: "false"
-    volumes:
-      - ./application.properties:/debezium/config/application.properties:ro
-      - debezium-data:/debezium/data
-
-volumes:
-  debezium-data:
