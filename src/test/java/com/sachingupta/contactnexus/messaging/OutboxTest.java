@@ -1,10 +1,12 @@
 package com.sachingupta.contactnexus.messaging;
 
 import com.sachingupta.contactnexus.contact.Contact;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -19,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -30,10 +33,11 @@ class OutboxTest {
 
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final DebeziumWaker waker = mock(DebeziumWaker.class);
+    private final EntityManager entityManager = mock(EntityManager.class);
 
     private Outbox outbox(boolean deleteAfterInsert) {
         return new Outbox(jdbc, JsonMapper.builder().build(),
-                new OutboxProperties(deleteAfterInsert, "", Duration.ofMinutes(5)), waker);
+                new OutboxProperties(deleteAfterInsert, "", Duration.ofMinutes(5)), waker, entityManager);
     }
 
     @BeforeEach
@@ -63,6 +67,20 @@ class OutboxTest {
         ArgumentCaptor<Object[]> args = ArgumentCaptor.forClass(Object[].class);
         verify(jdbc, org.mockito.Mockito.atLeast(0)).update(startsWith("INSERT"), args.capture());
         return args.getAllValues();
+    }
+
+    @Test
+    void beforeCommitFlushesEntityManagerBeforeWriting() {
+        Outbox outbox = outbox(false);
+        outbox.contactUpdated(contact(1));
+
+        commit();
+
+        // Hibernate would otherwise UPDATE the entity at commit, after the outbox
+        // insert, so the insert's clock_timestamp() wouldn't wait for the row lock.
+        InOrder order = inOrder(entityManager, jdbc);
+        order.verify(entityManager).flush();
+        order.verify(jdbc).update(startsWith("INSERT INTO outbox"), any(Object[].class));
     }
 
     @Test
