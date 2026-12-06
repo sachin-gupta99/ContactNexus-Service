@@ -15,6 +15,7 @@ import com.sachingupta.contactnexus.user.dto.SessionResponse;
 import com.sachingupta.contactnexus.user.dto.VerifyEmailRequest;
 import com.sachingupta.contactnexus.user.dto.SignupRequest;
 import com.sachingupta.contactnexus.user.dto.UserResponse;
+import com.sachingupta.contactnexus.user.dto.VerifiedUserResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -108,6 +109,18 @@ public class AuthController {
     @GetMapping("/me")
     public UserResponse me(@AuthenticationPrincipal AuthUser principal) {
         return service.getById(principal.getId());
+    }
+
+    /**
+     * Token check for ContactNexus-AI: it forwards the user's Bearer token here
+     * instead of holding the JWT secret. Reaching this means JwtAuthFilter accepted
+     * the token and the account still exists; anything else is a 401 from the
+     * filter. Returns identity only, never the profile.
+     */
+    @GetMapping("/verify")
+    public VerifiedUserResponse verify(@AuthenticationPrincipal AuthUser principal) {
+        UserResponse user = service.getById(principal.getId());
+        return new VerifiedUserResponse(user.id(), user.email(), user.name());
     }
 
     /**
