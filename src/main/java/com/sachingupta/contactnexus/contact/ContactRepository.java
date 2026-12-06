@@ -79,4 +79,7 @@ public interface ContactRepository extends JpaRepository<Contact, Long> {
     @Modifying
     @Query("delete from Contact c where c.ownerId = :ownerId")
     int deleteByOwnerId(Long ownerId);
+
+    /** One page of the AI backfill: the next 200 rows by id. */
+    List<Contact> findTop200ByIdGreaterThanOrderByIdAsc(Long afterId);
 }

@@ -23,4 +23,7 @@ public interface InteractionRepository extends JpaRepository<Interaction, Long> 
     @Modifying
     @Query("update Interaction i set i.contactId = :keepId where i.ownerId = :ownerId and i.contactId in :fromIds")
     int reassign(Long ownerId, Collection<Long> fromIds, Long keepId);
+
+    /** One page of the AI backfill: the next 200 rows by id. */
+    List<Interaction> findTop200ByIdGreaterThanOrderByIdAsc(Long afterId);
 }
