@@ -1,5 +1,7 @@
 package com.sachingupta.contactnexus.contact;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -79,4 +81,12 @@ public interface ContactRepository extends JpaRepository<Contact, Long> {
     @Modifying
     @Query("delete from Contact c where c.ownerId = :ownerId")
     int deleteByOwnerId(Long ownerId);
+
+    /**
+     * One page of the AI backfill: the next 200 rows by id, locked FOR SHARE until
+     * the page commits. A concurrent edit or delete then waits, so its event comes
+     * after the backfill's and wins; one already in flight is waited for and re-read.
+     */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    List<Contact> findTop200ByIdGreaterThanOrderByIdAsc(Long afterId);
 }

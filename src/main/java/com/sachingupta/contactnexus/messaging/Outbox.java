@@ -3,6 +3,7 @@ package com.sachingupta.contactnexus.messaging;
 import com.sachingupta.contactnexus.contact.Contact;
 import com.sachingupta.contactnexus.contact.Interaction;
 import com.sachingupta.contactnexus.contact.Tag;
+import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -42,13 +43,14 @@ import java.util.function.Supplier;
 public class Outbox {
 
     private static final String INSERT = """
-            INSERT INTO outbox (id, aggregate_type, aggregate_id, type, payload)
-            VALUES (?, ?, ?, ?, ?::jsonb)""";
+            INSERT INTO outbox (id, aggregate_type, aggregate_id, type, payload, created_at)
+            VALUES (?, ?, ?, ?, ?::jsonb, clock_timestamp())""";
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final OutboxProperties props;
     private final DebeziumWaker waker;
+    private final EntityManager entityManager;
 
     public void contactCreated(Contact contact) {
         put("contact", contact.getId(), "contact.created", () -> snapshot(contact), false);
@@ -147,6 +149,12 @@ public class Outbox {
 
         @Override
         public void beforeCommit(boolean readOnly) {
+            // Write pending entity changes first. Hibernate would otherwise run its
+            // UPDATE at commit, after these inserts, so a writer waiting on another
+            // transaction's row lock would already have taken its clock_timestamp()
+            // and could carry an earlier occurredAt than the edit that committed
+            // before it. Contact has no @Version, so this is what orders them.
+            entityManager.flush();
             for (Pending e : events.values()) {
                 write(e);
             }
